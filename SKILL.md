@@ -1,6 +1,6 @@
 ---
 name: web-publisher
-version: 0.9.16
+version: 0.9.17
 description: 输入文章 URL **或本地文档（PDF/DOCX/PPTX/XLSX/EPUB/图片/音频/...）**，自动提取正文、可选 AI 改写、并发布到微信公众号；也可只把任意文档转成 Markdown 文本（不发布）。抓取 / 转换 / 改写 / 发布都在服务端 (tools.siping.me) 完成，CLI 不装任何 npm 依赖；登录、公众号配置全部通过对话 + 一次性浏览器跳转完成。⚠️ 服务端走云端固定 IP，**对小红书、部分知乎专栏、登录墙文章、海外站点经常被反爬挡掉**——此时由 AI Agent（Hermes / Cursor / OpenClaw 等）改调用**用户本地安装的 `news-to-markdown-skill`** 把 URL 抓成 Markdown，然后人工复核 / 归档。也可配合 `browser-web-search` 先搜索拿到 URL 再批量发布。
 author: Ping Si <sipingme@gmail.com>
 tags: [publish, wechat, article, content, onboarding, pdf, docx, markitdown]
@@ -173,7 +173,7 @@ Agent 应加 **`--extract-text`**（`mode=convert_only`）。
 
 | 模式 | 何时使用 | 服务端流程 | 公众号效果 |
 |---|---|---|---|
-| **`page_images`（默认）** | 只说「发公众号」，未特指抽字 | PDF 每页 PNG → 公众号 | **图文**，每页一张图，保留版式 |
+| **`page_images`（默认）** | 只说「发公众号」，未特指抽字 | PDF 每页 PNG → LLM 生成导读（100–150 字、完整段落）→ 公众号 | **图文**，文首主题样式导读 + 每页一张图，保留版式 |
 | **`convert_only`** | 「提取文字 / 可编辑文字 / 抽 PPTX 文字」 | pingPPT → PPTX → markitdown 抽文字 | **可编辑文字文章** |
 | **`markdown`** | `--as-markdown` / `--rewrite` | 原 PDF 直接 markitdown | **文字文章** |
 
@@ -183,7 +183,7 @@ Agent 应加 **`--extract-text`**（`mode=convert_only`）。
 
 **PDF 默认（每页成图）：**
 
-> 我会把 PDF 每一页渲染成图片，按原排版存入微信公众号草稿（图表、扫描件都能保留）。
+> 我会把 PDF 每一页渲染成图片，文首自动生成一段 100–150 字的导读摘要，再按原排版存入微信公众号草稿（图表、扫描件都能保留）。
 
 **用户明确要 PPTX 抽可编辑文字：**
 
