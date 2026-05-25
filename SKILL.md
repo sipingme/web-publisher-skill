@@ -1,6 +1,6 @@
 ---
 name: web-publisher
-version: 0.9.12
+version: 0.9.13
 description: 输入文章 URL **或本地文档（PDF/DOCX/PPTX/XLSX/EPUB/图片/音频/...）**，自动提取正文、可选 AI 改写、并发布到微信公众号；也可只把任意文档转成 Markdown 文本（不发布）。抓取 / 转换 / 改写 / 发布都在服务端 (tools.siping.me) 完成，CLI 不装任何 npm 依赖；登录、公众号配置全部通过对话 + 一次性浏览器跳转完成。⚠️ 服务端走云端固定 IP，**对小红书、部分知乎专栏、登录墙文章、海外站点经常被反爬挡掉**——此时由 AI Agent（Hermes / Cursor / OpenClaw 等）改调用**用户本地安装的 `news-to-markdown-skill`** 把 URL 抓成 Markdown，然后人工复核 / 归档。也可配合 `browser-web-search` 先搜索拿到 URL 再批量发布。
 author: Ping Si <sipingme@gmail.com>
 tags: [publish, wechat, article, content, onboarding, pdf, docx, markitdown]
@@ -8,7 +8,121 @@ tags: [publish, wechat, article, content, onboarding, pdf, docx, markitdown]
 
 # Web Publisher
 
-输入文章 URL **或本地文档（PDF / DOCX / PPTX / XLSX / EPUB / 图片 / 音频 / ...）**，自动提取正文、可选 AI 改写、并发布到微信公众号；也支持只把文档转成 Markdown（不发布）。**纯 HTTP 调用，无本地依赖**——抓取、文档转换 (markitdown)、图片处理、AI 改写、发布全部由服务端完成。
+输入文章 URL **或本地文档（PDF / DOCX / PPTX / XLSX / EPUB / 图片 / 音频 / ...）**，自动提取正文、可选 AI 改写、并发布到微信公众号；也支持只把文档转成 Markdown（不发布）。**纯 HTTP 调用，无本地依赖**——抓取、文档转换、图片处理、AI 改写、发布全部由服务端完成。
+
+## 用户怎么说（复制给机器人）
+
+下面这些话可以直接对 Cursor / OpenClaw / 其他 Agent 说。**带上文件路径或 URL**，机器人会调用本 skill，不需要你自己敲命令。
+
+### 第一次用（登录 + 配公众号）
+
+```text
+帮我登录 web-publisher
+```
+
+```text
+我点完确认了，继续绑定
+```
+
+```text
+帮我配置微信公众号
+```
+
+### 网页文章 → 公众号草稿
+
+```text
+把这篇文章存到公众号草稿：https://mp.weixin.qq.com/s/xxxxx
+```
+
+```text
+用橙日主题，改写后存草稿：https://36kr.com/p/xxx
+```
+
+### PDF → 公众号（默认：版式保留，每页成图）
+
+**最常见说法**——不用提「markdown」，默认就是按页保留版式发公众号：
+
+```text
+把这个 PDF 发到公众号草稿：~/Downloads/报告.pdf
+```
+
+```text
+帮我把 /path/to/手册.pdf 存到微信公众号草稿
+```
+
+```text
+把 强脉冲光临床手记.pdf 发到公众号（先存草稿）
+```
+
+### PDF → 公众号（明确要文字 / Markdown）
+
+只有当你**想要可编辑的文字文章**（不要每页图片）时才这样说：
+
+```text
+先把这份 PDF 转成 Markdown 文字，再存到公众号草稿：report.pdf
+```
+
+```text
+提取 report.pdf 的文字，改写后发到公众号
+```
+
+```text
+把 report.pdf 当文字文章发公众号，不要按页截图
+```
+
+### PPT/PPTX → 公众号
+
+```text
+把这个 PPT 存到公众号草稿：~/Downloads/deck.pptx
+```
+
+### 直接发布（慎用）
+
+只有明确说「发布 / 直接发出去」时机器人才会用 publish：
+
+```text
+把 report.pdf 直接发布到公众号
+```
+
+```text
+发布到公众号（不要只存草稿）：https://example.com/article
+```
+
+### 只转 Markdown，不发布
+
+```text
+把这个 PDF 转成 markdown，保存到 report.md
+```
+
+```text
+提取 ~/Downloads/paper.pdf 的文字，不要发公众号
+```
+
+### 和 fast-ppt 区分（不要说混了）
+
+| 你想做什么 | 对机器人说 | 用什么 skill |
+|---|---|---|
+| PDF **发到公众号** | 「存到公众号草稿 / 发到公众号」 | **web-publisher** |
+| PDF **做成可下载 PPT** | 「仅转换成 PPT / 做成幻灯片」 | **fast-ppt** |
+| PDF **只要文字、不发也不做 PPT** | 「转成 markdown」 | **web-publisher** `convert` |
+
+❌ 容易混淆的说法：
+
+- 「把这个 PDF 做成 PPT 并发公众号」→ 机器人应**先问**：要公众号图文（web-publisher）还是 PPT 下载（fast-ppt）？
+- 「发 PDF」且没说是公众号 → 默认按 **web-publisher 发公众号** 理解；若用户其实要 PPT 文件，需澄清。
+
+### 关键词速查（Agent 用来选模式）
+
+| 用户关键词 | Agent 应选 |
+|---|---|
+| 发公众号 / 存草稿 / 发布到微信 | `draft` 或 `publish`（看是否明确发布） |
+| PDF，**未提** markdown / 文字 / 提取 | 默认 **版式保留**（`convert_only`） |
+| 转成 markdown / 提取文字 / 文字文章 / 不要截图 | `--as-markdown` 或 markdown 模式 |
+| 改写 / 润色 | `--rewrite`（PDF 会自动切 markdown 模式） |
+| 仅转换 / 做成 PPT / 下载幻灯片 | **不是本 skill** → 转 **fast-ppt** |
+| 只转 markdown、不发布 | `convert` |
+
+---
 
 ## 给 AI 的使用说明（核心）
 
@@ -27,12 +141,13 @@ tags: [publish, wechat, article, content, onboarding, pdf, docx, markitdown]
 | 关掉页眉页脚 / 暂停 wrapper | `scripts/run.js wrapper off` | 报告"已关闭，下次开启即恢复" |
 | 重新启用页眉页脚 | `scripts/run.js wrapper on` | 若返回 409 提示先运行 `wrapper config` 填内容 |
 | 把这篇文章存到草稿 `<url>` | `scripts/run.js draft <url>` | 等待返回，转告标题与 mediaId |
-| 把这个 PDF / DOCX 存到草稿 `<file>` | `scripts/run.js draft <path>` | 非 URL 时按本地文件处理。**PDF/PPTX 自动走 `/ppt/jobs`**（解析→Markdown→公众号）；DOCX 等仍走 `/pipeline` |
-| 把这个 PPT / PDF 发到公众号草稿 `<file>` | `scripts/run.js ppt draft <path>` | 专用于 PDF/PPTX，等价于 `draft <path>` 的 `/ppt/jobs` 路径；完成返回 `mediaId` |
-| 把这个 PPT / PDF 直接发布 `<file>` | `scripts/run.js ppt publish <path>` | 仅当用户**明确说"发布"**；完成返回 `publishId` |
+| 把这个 PDF / DOCX 存到草稿 `<file>` | `scripts/run.js draft <path>` | **PDF 默认版式保留**（`/ppt/jobs` + `convert_only`）；用户要文字时加 `--as-markdown`。PPTX 走 markdown。DOCX 走 `/pipeline` |
+| 把这个 PPT / PDF 发到公众号草稿 `<file>` | `scripts/run.js ppt draft <path>` | 同 `draft <path>`；PDF 默认版式保留，返回 `mediaId` |
+| 把这个 PPT / PDF 直接发布 `<file>` | `scripts/run.js ppt publish <path>` | 仅当用户**明确说"发布"**；PDF 默认仍版式保留 |
 | 把这篇文章发布到公众号 `<url>` | `scripts/run.js publish <url>` | 仅当用户**明确说"发布"** 才用 publish；默认走 draft |
-| 把这个 PDF 直接发布到公众号 `<file>` | `scripts/run.js publish <path>` | 同上，只有用户明确说"发布"才用 publish；PDF/PPTX 同样自动走 `/ppt/jobs` |
-| 改写后存草稿 / 发布 | `... draft <input> --rewrite [--style casual]` | `<input>` 同样可以是 URL 或文件路径 |
+| 把这个 PDF 直接发布到公众号 `<file>` | `scripts/run.js publish <path>` | 同上；PDF 默认版式保留 |
+| 把 PDF 当**文字文章**发公众号 `<file>` | `scripts/run.js draft <path> --as-markdown` | 用户说了「转 markdown / 提取文字 / 不要截图」时用 |
+| 改写后存草稿 / 发布 | `... draft <input> --rewrite [--style casual]` | PDF 加 `--rewrite` 会自动切 markdown 模式 |
 | 把这个文档转成 markdown / 提取这个 PDF 的文字 | `scripts/run.js convert <input>` | 默认同步返回 `markdown / byteLength / durationMs`；想保存成文件加 `--out path.md`；大文件 / 学术 PDF 加 `--async`，CLI 自动轮询 |
 | 上次那个任务完成了吗 | `scripts/run.js status <jobId>` | 转告 status / progress / result |
 
@@ -462,13 +577,13 @@ scripts/run.js draft   https://zhuanlan.zhihu.com/p/xxx --theme orangesun
 scripts/run.js draft   https://36kr.com/p/xxx --rewrite --style casual
 scripts/run.js publish https://example.com/article
 
-# 本地 PDF/PPTX → 公众号（推荐 ppt 命令或 draft/publish，自动 /ppt/jobs）
-scripts/run.js ppt draft   ./deck.pptx
-scripts/run.js ppt publish ./report.pdf --theme blackink
-scripts/run.js draft       ~/Downloads/slide.pptx              # 同上，自动路由 /ppt/jobs
-scripts/run.js draft       ~/Downloads/slide.pptx --rewrite   # 仅 --rewrite；/ppt/jobs 支持
+# 本地 PDF/PPTX → 公众号
+scripts/run.js draft       ~/Downloads/report.pdf              # PDF 默认：版式保留 → 公众号
+scripts/run.js draft       ~/Downloads/report.pdf --as-markdown   # PDF 文字提取 → 公众号
+scripts/run.js ppt draft   ./deck.pptx                         # PPTX → markdown → 公众号
+scripts/run.js draft       ~/Downloads/slide.pptx --rewrite   # 自动 markdown + 改写
 scripts/run.js draft       ~/Downloads/slide.pptx --rewrite --style technical --cover
-                                             # 高级改写选项 → 自动改走 /pipeline
+                                             # 高级改写 → /pipeline
 
 # 本地其他文档 → 草稿（仍走 /pipeline）
 scripts/run.js draft   ./papers/whitepaper.docx

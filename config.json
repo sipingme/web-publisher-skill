@@ -1,6 +1,6 @@
 {
   "name": "web-publisher",
-  "version": "0.9.12",
+  "version": "0.9.13",
   "requiredEnvVars": [],
   "requires": {
     "runtime": {
@@ -11,7 +11,7 @@
   },
   "skill": {
     "name": "web-publisher",
-    "version": "0.9.12",
+    "version": "0.9.13",
     "enabled": true,
     "autoInvoke": false
   },
