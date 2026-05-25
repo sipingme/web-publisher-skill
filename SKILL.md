@@ -1,6 +1,6 @@
 ---
 name: web-publisher
-version: 0.9.13
+version: 0.9.14
 description: 输入文章 URL **或本地文档（PDF/DOCX/PPTX/XLSX/EPUB/图片/音频/...）**，自动提取正文、可选 AI 改写、并发布到微信公众号；也可只把任意文档转成 Markdown 文本（不发布）。抓取 / 转换 / 改写 / 发布都在服务端 (tools.siping.me) 完成，CLI 不装任何 npm 依赖；登录、公众号配置全部通过对话 + 一次性浏览器跳转完成。⚠️ 服务端走云端固定 IP，**对小红书、部分知乎专栏、登录墙文章、海外站点经常被反爬挡掉**——此时由 AI Agent（Hermes / Cursor / OpenClaw 等）改调用**用户本地安装的 `news-to-markdown-skill`** 把 URL 抓成 Markdown，然后人工复核 / 归档。也可配合 `browser-web-search` 先搜索拿到 URL 再批量发布。
 author: Ping Si <sipingme@gmail.com>
 tags: [publish, wechat, article, content, onboarding, pdf, docx, markitdown]
@@ -38,9 +38,9 @@ tags: [publish, wechat, article, content, onboarding, pdf, docx, markitdown]
 用橙日主题，改写后存草稿：https://36kr.com/p/xxx
 ```
 
-### PDF → 公众号（默认：版式保留，每页成图）
+### PDF → 公众号（默认：pingPPT 仅转换 → 提取文字）
 
-**最常见说法**——不用提「markdown」，默认就是按页保留版式发公众号：
+**最常见说法**——不用提「markdown」，默认会先做成可编辑 PPTX，再**抽取文字**发公众号（不是整页截图）：
 
 ```text
 把这个 PDF 发到公众号草稿：~/Downloads/报告.pdf
@@ -159,16 +159,16 @@ tags: [publish, wechat, article, content, onboarding, pdf, docx, markitdown]
 
 | 模式 | 何时使用 | 服务端流程 | 公众号效果 |
 |---|---|---|---|
-| **`convert_only`（默认）** | 用户只说「发公众号 / 存草稿」，**没**提「转 markdown / 提取文字」 | pingPPT 仅转换 → 每页 PNG → 公众号 | **版式保留**，每页一张图 |
-| **`markdown`** | 用户明确要「转成 markdown / 提取文字」，或 CLI 加 `--as-markdown` / `--rewrite` | markitdown → 可选改写 → 公众号 | **文字文章**，版式不保留 |
+| **`convert_only`（默认）** | 用户只说「发公众号 / 存草稿」，**没**提「转 markdown / 提取文字」 | pingPPT 仅转换 → **PPTX** → markitdown 抽文字 → 公众号 | **可编辑文字文章**（扫描件才兜底成页图） |
+| **`markdown`** | 用户明确要「直接从 PDF 转 markdown」，或 CLI 加 `--as-markdown` / `--rewrite` | 原 PDF 直接 markitdown → 可选改写 → 公众号 | **文字文章**（不经 pingPPT 版式引擎） |
 
 **PPTX** 没有 `convert_only`，始终走 **markdown** 路径。
 
 #### 1. 执行前 — 告诉用户（推荐话术）
 
-**PDF 默认（版式保留）：**
+**PDF 默认（pingPPT 仅转换 + 抽文字）：**
 
-> 我会把你的 PDF 按页保留版式，逐页转成图片后存入微信公众号草稿（不是提取成纯文字文章）。
+> 我会先用 pingPPT 把你的 PDF 转成带可编辑文字的 PPTX，再提取文字存入微信公众号草稿（正常 PDF 不是整页截图；扫描件才会兜底用页图）。
 
 **用户明确要 markdown 文字：**
 
@@ -187,7 +187,7 @@ tags: [publish, wechat, article, content, onboarding, pdf, docx, markitdown]
 #### 3. 执行中 — 读 stderr 确认路由
 
 ```
-[server] PDF → 仅转换 (版式保留) → 公众号 (/ppt/jobs): report.pdf (1234567 bytes)
+[server] PDF → 仅转换 (PPTX 提取文字) → 公众号 (/ppt/jobs): report.pdf (1234567 bytes)
 ```
 
 或 markdown 模式：
@@ -624,13 +624,13 @@ scripts/run.js status  job_abc123
 ```
 draft / publish (URL):              draft / publish / ppt (PDF|PPTX):
   URL ──▶ POST /pipeline              PDF ──▶ POST /ppt/jobs (convert_only 默认)
-                                              │ pingPPT 仅转换 → 每页 PNG → 公众号
+                                              │ pingPPT → PPTX → markitdown 抽文字 → 公众号
                                               PDF + --as-markdown / --rewrite
                                               PPTX ──▶ POST /ppt/jobs (markdown)
                                               或 POST /pipeline (高级改写选项)
          │                                       │
-         ├─ news-to-markdown  (URL)              ├─ markdown: markitdown → rewrite?
-         ├─ markitdown        (其他文档)          └─ convert_only: 版式保留成图
+         ├─ news-to-markdown  (URL)              ├─ markdown: 原 PDF/PPTX 直接 markitdown
+         ├─ markitdown        (其他文档)          └─ convert_only: pingPPT PPTX 文字提取
          ...                                     wechat draft/publish
                 ▼                                       ▼
          返回 jobId；completed 时 mediaId / publishId

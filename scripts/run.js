@@ -192,7 +192,7 @@ function pptUploadStderrLine(classified, mode) {
   const name = classified.filename;
   const size = classified.sizeBytes;
   if (isPdfFilename(name) && mode === 'convert_only') {
-    return `[server] PDF → 仅转换 (版式保留) → 公众号 (/ppt/jobs): ${name} (${size} bytes)\n`;
+    return `[server] PDF → 仅转换 (PPTX 提取文字) → 公众号 (/ppt/jobs): ${name} (${size} bytes)\n`;
   }
   if (isPdfFilename(name)) {
     return `[server] PDF → Markdown → 公众号 (/ppt/jobs): ${name} (${size} bytes)\n`;
