@@ -173,20 +173,27 @@ function isPdfFilename(filename) {
   return (filename.split('.').pop() || '').toLowerCase() === 'pdf';
 }
 
-/** PDF on /ppt/jobs: page_images (default) unless user asks for extract text / markdown. */
+function isPptLikeFilename(filename) {
+  const ext = (filename.split('.').pop() || '').toLowerCase();
+  return PPT_LIKE_EXT.has(ext);
+}
+
+/** PDF/PPTX on /ppt/jobs: page_images (default) unless user asks for extract text / markdown. */
 function resolvePptJobsMode(classified, opts) {
-  if (!classified || classified.kind !== 'file' || !isPdfFilename(classified.filename)) {
+  if (!classified || classified.kind !== 'file' || !isPptLikeFilename(classified.filename)) {
     return 'markdown';
   }
   if (opts.asMarkdown || opts.rewrite) return 'markdown';
-  if (opts.extractText) return 'convert_only';
+  if (opts.extractText) {
+    return isPdfFilename(classified.filename) ? 'convert_only' : 'markdown';
+  }
   if (opts.pageImages) return 'page_images';
   return 'page_images';
 }
 
 function pptWechatFlowLabel(endpoint, mode) {
   if (endpoint !== '/ppt/jobs') return undefined;
-  if (mode === 'page_images') return 'pdf-page-images-wechat';
+  if (mode === 'page_images') return 'page-images-wechat';
   if (mode === 'convert_only') return 'pdf-pptx-text-wechat';
   return 'ppt-markdown-wechat';
 }
@@ -194,8 +201,9 @@ function pptWechatFlowLabel(endpoint, mode) {
 function pptUploadStderrLine(classified, mode) {
   const name = classified.filename;
   const size = classified.sizeBytes;
-  if (isPdfFilename(name) && mode === 'page_images') {
-    return `[server] PDF → 每页成图 → 公众号 (/ppt/jobs): ${name} (${size} bytes)\n`;
+  if (mode === 'page_images') {
+    const kind = isPdfFilename(name) ? 'PDF' : 'PPTX';
+    return `[server] ${kind} → 每页成图 → 公众号 (/ppt/jobs): ${name} (${size} bytes)\n`;
   }
   if (isPdfFilename(name) && mode === 'convert_only') {
     return `[server] PDF → 仅转换 (PPTX 提取文字) → 公众号 (/ppt/jobs): ${name} (${size} bytes)\n`;
