@@ -1,6 +1,6 @@
 ---
 name: web-publisher
-version: 0.9.7
+version: 0.9.9
 description: 输入文章 URL **或本地文档（PDF/DOCX/PPTX/XLSX/EPUB/图片/音频/...）**，自动提取正文、可选 AI 改写、并发布到微信公众号；也可只把任意文档转成 Markdown 文本（不发布）。抓取 / 转换 / 改写 / 发布都在服务端 (tools.siping.me) 完成，CLI 不装任何 npm 依赖；登录、公众号配置全部通过对话 + 一次性浏览器跳转完成。⚠️ 服务端走云端固定 IP，**对小红书、部分知乎专栏、登录墙文章、海外站点经常被反爬挡掉**——此时由 AI Agent（Hermes / Cursor / OpenClaw 等）改调用**用户本地安装的 `news-to-markdown-skill`** 把 URL 抓成 Markdown，然后人工复核 / 归档。也可配合 `browser-web-search` 先搜索拿到 URL 再批量发布。
 author: Ping Si <sipingme@gmail.com>
 tags: [publish, wechat, article, content, onboarding, pdf, docx, markitdown]
@@ -27,9 +27,11 @@ tags: [publish, wechat, article, content, onboarding, pdf, docx, markitdown]
 | 关掉页眉页脚 / 暂停 wrapper | `scripts/run.js wrapper off` | 报告"已关闭，下次开启即恢复" |
 | 重新启用页眉页脚 | `scripts/run.js wrapper on` | 若返回 409 提示先运行 `wrapper config` 填内容 |
 | 把这篇文章存到草稿 `<url>` | `scripts/run.js draft <url>` | 等待返回，转告标题与 mediaId |
-| 把这个 PDF / DOCX 存到草稿 `<file>` | `scripts/run.js draft <path>` | `<input>` 不是 `http(s)://` 时按本地文件处理；CLI 走 multipart 把文件喂给服务端 markitdown→公众号流程，等价于 URL 模式但跳过抓取 |
+| 把这个 PDF / DOCX 存到草稿 `<file>` | `scripts/run.js draft <path>` | 非 URL 时按本地文件处理。**PDF/PPTX 自动走 `/ppt/jobs`**（解析→Markdown→公众号）；DOCX 等仍走 `/pipeline` |
+| 把这个 PPT / PDF 发到公众号草稿 `<file>` | `scripts/run.js ppt draft <path>` | 专用于 PDF/PPTX，等价于 `draft <path>` 的 `/ppt/jobs` 路径；完成返回 `mediaId` |
+| 把这个 PPT / PDF 直接发布 `<file>` | `scripts/run.js ppt publish <path>` | 仅当用户**明确说"发布"**；完成返回 `publishId` |
 | 把这篇文章发布到公众号 `<url>` | `scripts/run.js publish <url>` | 仅当用户**明确说"发布"** 才用 publish；默认走 draft |
-| 把这个 PDF 直接发布到公众号 `<file>` | `scripts/run.js publish <path>` | 同上，只有用户明确说"发布"才用 publish |
+| 把这个 PDF 直接发布到公众号 `<file>` | `scripts/run.js publish <path>` | 同上，只有用户明确说"发布"才用 publish；PDF/PPTX 同样自动走 `/ppt/jobs` |
 | 改写后存草稿 / 发布 | `... draft <input> --rewrite [--style casual]` | `<input>` 同样可以是 URL 或文件路径 |
 | 把这个文档转成 markdown / 提取这个 PDF 的文字 | `scripts/run.js convert <input>` | 默认同步返回 `markdown / byteLength / durationMs`；想保存成文件加 `--out path.md`；大文件 / 学术 PDF 加 `--async`，CLI 自动轮询 |
 | 上次那个任务完成了吗 | `scripts/run.js status <jobId>` | 转告 status / progress / result |
@@ -119,7 +121,7 @@ AI 必须按这两步走：
    - `请点击此处填写 AppID/AppSecret` ← 完全丢失 URL
    - 不输出 URL，仅说"已生成配置链接" ← 用户无法打开
 2. **默认 draft，不要主动 publish**。除非用户原话里明确说了"发布 / 直接发到公众号 / publish"，否则一律用 `draft`。`convert` 不发布，只把文档转成 markdown，可以放心调。
-3. **`<input>` 是 URL 还是本地文件 CLI 自动判断**：以 `http://` / `https://` 开头当 URL；否则当成本地路径（`fs.statSync` 验证存在且是 regular file，不存在直接 400 给用户，不会浪费 credit）。AI **不要**把本地路径包装成 `file://` URL，CLI 不接受 `file://`。
+3. **`<input>` 是 URL 还是本地文件 CLI 自动判断**：以 `http://` / `https://` 开头当 URL；否则当成本地路径。**PDF/PPTX 本地文件**默认走 **`POST /ppt/jobs`**（解析→Markdown→公众号），不再返回 PPT 下载链接。带 `--style` / `--cover` 等高级改写选项时改走 `/pipeline`。
 4. **本地文件上限 50 MiB**（服务端 `MARKITDOWN_MAX_INPUT_BYTES`）。超过先让用户裁剪 / 压缩；学术 PDF 太大时建议加 `--async` 走异步。
 5. **`convert` 输出体积大时务必用 `--out path.md`**：把整个 PDF 的 markdown 塞进 stdout 会撑爆 AI 的上下文窗口；AI 应主动建议用户加 `--out` 然后再读那个文件。
 6. **耗时正常**。URL 抓取整体 30–90 秒（带 `--rewrite` 更久），文档转换看体积（学术 PDF 可达 5 分钟）。CLI 每 5 s 打一次进度。**不要超时重试**——重复调用会创建多个草稿；需要更长时间用 `--async`。
@@ -299,6 +301,8 @@ scripts/run.js wrapper off        # 关闭页眉页脚（保留内容）
 # 发布（<input> 可以是 URL 或本地文件路径）
 scripts/run.js draft   <input> [options]   # 创建草稿（默认）
 scripts/run.js publish <input> [options]   # 直接发布
+scripts/run.js ppt draft <file> [options]  # PDF/PPTX → Markdown → 公众号草稿
+scripts/run.js ppt publish <file> [options] # PDF/PPTX → Markdown → 直接发布
 scripts/run.js status  <jobId>             # 查任务进度
 
 # 文档转 Markdown（不发布）
@@ -381,10 +385,16 @@ scripts/run.js draft   https://zhuanlan.zhihu.com/p/xxx --theme orangesun
 scripts/run.js draft   https://36kr.com/p/xxx --rewrite --style casual
 scripts/run.js publish https://example.com/article
 
-# 本地文档 → 草稿（multipart 上传，跳过抓取，复用 markitdown→改写→封面→发布全流程）
-scripts/run.js draft   ./drafts/report.pdf
-scripts/run.js draft   ~/Downloads/slide.pptx --rewrite --style technical --theme blackink
-scripts/run.js publish ./papers/whitepaper.pdf
+# 本地 PDF/PPTX → 公众号（推荐 ppt 命令或 draft/publish，自动 /ppt/jobs）
+scripts/run.js ppt draft   ./deck.pptx
+scripts/run.js ppt publish ./report.pdf --theme blackink
+scripts/run.js draft       ~/Downloads/slide.pptx              # 同上，自动路由 /ppt/jobs
+scripts/run.js draft       ~/Downloads/slide.pptx --rewrite   # 仅 --rewrite；/ppt/jobs 支持
+scripts/run.js draft       ~/Downloads/slide.pptx --rewrite --style technical --cover
+                                             # 高级改写选项 → 自动改走 /pipeline
+
+# 本地其他文档 → 草稿（仍走 /pipeline）
+scripts/run.js draft   ./papers/whitepaper.docx
 
 # 任意文档 → markdown（不发布）
 scripts/run.js convert ./report.pdf                    # markdown 全文回到 stdout
@@ -420,26 +430,19 @@ scripts/run.js status  job_abc123
 ## 工作原理
 
 ```
-draft / publish:                    convert:
-  URL ──▶ POST /pipeline              URL 或文件 ──▶ POST /convert (sync)
-  文件 ──▶ POST /pipeline (multipart)                    /convert/async (async)
+draft / publish (URL):              draft / publish / ppt (PDF|PPTX):
+  URL ──▶ POST /pipeline              文件 ──▶ POST /ppt/jobs (默认)
+                                              或 POST /pipeline (高级改写选项)
          │                                       │
-         ├─ news-to-markdown  (URL 路径)         └─ markitdown subprocess
-         ├─ markitdown        (文件 / 文档型 URL)        │
-         ├─ image-classifier  (creator 路径独有)         │
-         │  └─ HTTP 探测尺寸 + URL 启发式 + 可选 OCR
-         │     输出 perImage strategy: preserve / caption-only / regenerate
-         ├─ markdown-ai-rewriter / markdown-ai-creator    ▼
-         │  (可选，--rewrite；按用户等级路由：免费/入门→rewriter，专业版+→creator)
-         │  creator 0.2.0+ 支持 --cover (生成封面图) / --regenerate-images (t2i 替图)
-         │  creator 0.3.0+ 支持 --lock-title (锁死标题) / --append-source-footer
-         │  api 0.2.1+：dispatcher provider 失败自动 fallover (5xx/429)，cost
-         │             落到 jobs.metadata.dispatch.cost；t2i 临时 URL 自动转存
-         │             到 outputDir/images（image-stabilizer），24h 过期问题解决
-         ├─ user-wrapper           (可选)         返回 markdown / jobId / coverImageUrl
-         └─ wechat-md-publisher    上传图片 → 草稿/发布
-                ▼
-         返回 jobId，CLI 轮询 GET /jobs/<jobId> 至 completed / failed
+         ├─ news-to-markdown  (URL)              ├─ markitdown → markdown
+         ├─ markitdown        (其他文档)          ├─ optional rewrite
+         ...                                     └─ wechat draft/publish
+                ▼                                       ▼
+         返回 jobId；completed 时 mediaId / publishId
+
+convert:
+  URL 或文件 ──▶ POST /convert (sync)  或  /convert/async (async)
+         └─ 只返回 markdown，不推公众号
 ```
 
 CLI 端只做**凭证管理 + HTTP 调用 + 本地文件读字节 + multipart 上传**，没有任何抓取 / 解析 / 图片下载 / 文档转换逻辑，也不安装任何 npm 包；本地文件通过 Node 18 内建的 `FormData` / `Blob` 流式上传到服务端，basename 之外的本地路径不会出网络。
@@ -448,7 +451,7 @@ CLI 端只做**凭证管理 + HTTP 调用 + 本地文件读字节 + multipart �
 
 - **数据流**：
   - URL 模式：CLI 把 `{url, action, theme, rewrite?}` + 你的 API Key 发给服务端；服务端自行抓取目标网页全文与图片，并发布到微信。⚠️ **服务端会接收原始 URL 并下载全文 + 图片**。
-  - 本地文件模式（`draft|publish|convert <path>`）：CLI 读你提供的那个文件的字节流，**只把 basename 和文件内容**通过 multipart 上传到服务端 `/pipeline` 或 `/convert`；不上传你的本地绝对路径，也不读你没明确传的其他文件。
+  - 本地 PDF/PPTX（`draft|publish|ppt <path>`）：CLI 读文件字节，**POST `/ppt/jobs`**（解析→Markdown→公众号）；完成时返回 `mediaId` / `publishId`，**不返回 PPT 下载链接**。DOCX 等其他文档仍走 `/pipeline`。
 - **AppSecret**：永不进入对话上下文；浏览器表单直传服务端，AES-256-GCM 加密落库。
 - **apiKey**：device_code 在绑定成功后立刻 consumed，一次性下发；`logout` 远端撤销 + 删本地。
 - **本地凭证**：`~/.web-publisher/credentials.json`（mode 0600）。

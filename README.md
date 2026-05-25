@@ -8,7 +8,8 @@
 ## 功能
 
 - **网页 → 公众号一键发布**：交给一个 URL，剩下交给服务端
-- **本地文档 → 公众号一键发布**：直接把 PDF / DOCX / PPTX 路径丢给 `draft` / `publish`，服务端用 markitdown 转 markdown，然后走和 URL 一样的改写 + 封面 + 发布流程
+- **PPT/PDF → 公众号一键发布**：`ppt draft|publish <file>` 或 `draft|publish <file>`（PDF/PPTX 自动走 `POST /ppt/jobs`：解析→Markdown→公众号草稿/发布，返回 `mediaId` / `publishId`）
+- **其他本地文档 → 公众号**：DOCX / XLSX 等仍走 `/pipeline`
 - **任意文档 → markdown**：`convert` 命令把文档转成 markdown 文本（不发布），可加 `--out` 写文件，大文件加 `--async` 走后台任务避免 CDN 60s 超时
 - **平台适配**：微信、知乎、36kr、CSDN、今日头条、小红书、人人都是产品经理 + 通用回退
 - **图片处理**：服务端下载文章图片并自动上传到微信媒体库
@@ -89,19 +90,27 @@ AI 会执行 `scripts/run.js wrapper config`，再次给一条短链。在浏览
 
 > 把这个 PDF 存到公众号草稿 ./drafts/2025-q4-report.pdf
 
-> 把 ~/Downloads/slide.pptx 改写后发到公众号
+> 把这个 PPT 发到公众号 ./deck.pptx
+
+> 把 ~/Downloads/slide.pptx 改写后存草稿（自动走 /ppt/jobs）
 
 > 帮我把这个 PDF 转成 markdown 存到 paper.md：./papers/whitepaper.pdf
 
 ## 可用选项
 
-发布命令（`draft` / `publish`，参数 `<input>` 可以是 URL 或本地文件路径）：
+发布命令（`draft` / `publish` / `ppt draft|publish`）：
+
+| 命令 | 说明 |
+|---|---|
+| `ppt draft <file>` | PDF/PPTX 专用，POST `/ppt/jobs` → 公众号草稿 |
+| `ppt publish <file>` | PDF/PPTX 专用，POST `/ppt/jobs` → 直接发布 |
+| `draft <file>` | PDF/PPTX 同样自动走 `/ppt/jobs`；DOCX 等走 `/pipeline` |
 
 | 选项 | 说明 | 默认值 |
 |---|---|---|
 | `--theme <name>` | 发布主题 | `blackink` |
-| `--rewrite` | 启用 AI 改写 | 关闭 |
-| `--style <style>` | 改写风格：`casual` / `formal` / `technical` / `creative` | `casual` |
+| `--rewrite` | 启用 AI 改写（`/ppt/jobs` 仅支持布尔开关） | 关闭 |
+| `--style <style>` | 改写风格；PDF/PPTX 带此选项时改走 `/pipeline` | `casual` |
 | `--prompt <text>` | 自定义改写提示 | - |
 
 `convert` 命令（文档 → markdown，不发布）：
@@ -141,24 +150,20 @@ AI 会执行 `scripts/run.js wrapper config`，再次给一条短链。在浏览
 ## 工作原理
 
 ```
-draft / publish:
-  URL    ──▶ /pipeline (JSON)         本地文件 ──▶ /pipeline (multipart)
-                  │                                    │
-                  ├─ news-to-markdown (URL 抓正文)     ├─ markitdown (PDF/DOCX/...转 md)
-                  │     ⚠️ 反爬站可能 fail              │
-                  │     → 本地 news-to-markdown 兜底    │
-                  ├─ markdown-ai-rewriter (可选 --rewrite)
-                  ├─ user-wrapper       (可选 wrapper on)
-                  └─ wechat-md-publisher 上传图片 + 草稿/发布
-                         ▼
-                  返回 jobId，CLI 轮询直到完成
+draft / publish (URL):
+  URL ──▶ /pipeline (JSON) → 抓取 → 可选改写 → 公众号
+
+draft / publish / ppt (本地 PDF|PPTX):
+  文件 ──▶ /ppt/jobs (multipart) → markitdown → 可选 --rewrite → 公众号
+         （带 --style / --cover 等高级选项时改走 /pipeline）
+  完成：mediaId（草稿）或 publishId（发布），不返回 PPT 下载链接
+
+draft / publish (其他本地文档):
+  DOCX / XLSX / ... ──▶ /pipeline (multipart)
 
 convert:
   URL 或本地文件 ──▶ /convert (sync)  或  /convert/async (--async)
-                       │
-                       └─ markitdown 子进程 → markdown 字节
-                              ▼
-                  sync 直接返回 markdown；async 返回 jobId 由 CLI 轮询
+                       └─ 只返回 markdown，不推公众号
 ```
 
 CLI 自身只负责凭证管理 + HTTP 调用 + 本地文件读字节并 multipart 上传，**没有本地依赖**；推荐另装 `news-to-markdown` 应对服务端抓不到的站点，但不是硬依赖。

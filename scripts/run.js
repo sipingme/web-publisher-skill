@@ -163,6 +163,35 @@ const EXT_MIME = {
   m4a: 'audio/mp4'
 };
 
+/** Extensions routed to POST /ppt/jobs (PPT/PDF → markdown → WeChat). */
+const PPT_LIKE_EXT = new Set([
+  'pdf', 'pptx', 'pptm', 'ppsx', 'ppsm', 'potx', 'potm', 'ppt'
+]);
+
+function isPptLikeFilename(filename) {
+  const ext = (filename.split('.').pop() || '').toLowerCase();
+  return PPT_LIKE_EXT.has(ext);
+}
+
+/** /ppt/jobs only accepts rewrite boolean today; full pipeline opts need /pipeline. */
+function publishUsesAdvancedRewriteOpts(opts) {
+  return !!(
+    opts.style ||
+    opts.prompt ||
+    opts.lockTitle ||
+    opts.appendSourceFooter ||
+    deriveImageOpts(opts)
+  );
+}
+
+function shouldRouteFileToPptJobs(classified, opts) {
+  return (
+    classified.kind === 'file' &&
+    isPptLikeFilename(classified.filename) &&
+    !publishUsesAdvancedRewriteOpts(opts)
+  );
+}
+
 function looksLikeUrl(s) {
   return typeof s === 'string' && /^https?:\/\//i.test(s);
 }
@@ -213,6 +242,91 @@ async function pollJob(jobId, creds) {
     process.stderr.write(`\r[${progress}%] ${step}...`);
   }
   throw new Error('Job timed out');
+}
+
+/**
+ * Shared tail after POST /pipeline or POST /ppt/jobs returns a jobId.
+ */
+async function finalizePublishJob(response, opts, creds, action, theme, label) {
+  if (!response || !response.jobId) {
+    throw new Error((response && response.error) || '服务端未返回 jobId');
+  }
+  process.stderr.write(`任务已创建: ${response.jobId}\n`);
+
+  if (opts.detach) {
+    console.log(JSON.stringify({
+      success: true,
+      detached: true,
+      jobId: response.jobId,
+      action,
+      theme,
+      input: label,
+      endpoint: response._endpoint || undefined,
+      nextSteps: {
+        wait: `web-publisher wait ${response.jobId}`,
+        status: `web-publisher status ${response.jobId}`,
+        list: 'web-publisher jobs --status processing --type ppt'
+      }
+    }, null, 2));
+    return;
+  }
+
+  const submittedAt = Date.now();
+  const result = await pollJob(response.jobId, creds);
+  process.stderr.write('\n');
+
+  const elapsedStr = formatDuration(Date.now() - submittedAt);
+  const titleForSummary = result.title || result.result?.title || '(no title)';
+  const idPart = result.action === 'publish' || action === 'publish'
+    ? `publishId=${result.result?.publishId || '?'}`
+    : `mediaId=${result.result?.mediaId || '?'}`;
+  process.stderr.write(
+    `[DONE] 《${titleForSummary}》 -> ${idPart} (theme=${result.theme || result.result?.theme || theme}, ${elapsedStr})\n`
+  );
+
+  const dispatchMeta =
+    result.metadata && typeof result.metadata === 'object'
+      ? result.metadata.dispatch
+      : undefined;
+  console.log(JSON.stringify({
+    success: true,
+    userId: result.result?.userId || creds.userId,
+    wechatAppId: result.result?.wechatAppId || undefined,
+    action: result.result?.action || action,
+    input: label,
+    title: result.result?.title || '',
+    mediaId: result.result?.mediaId || undefined,
+    publishId: result.result?.publishId || undefined,
+    theme: result.result?.theme || theme,
+    jobType: result.type || undefined,
+    ...(dispatchMeta?.warnings && Array.isArray(dispatchMeta.warnings) && dispatchMeta.warnings.length > 0
+      ? { warnings: dispatchMeta.warnings }
+      : {}),
+    ...(dispatchMeta?.cost ? { cost: dispatchMeta.cost } : {}),
+    ...(dispatchMeta?.imageStabilize ? { imageStabilize: dispatchMeta.imageStabilize } : {}),
+    ...(dispatchMeta?.imageClassifySummary
+      ? { imageClassify: dispatchMeta.imageClassifySummary }
+      : {}),
+  }, null, 2));
+}
+
+function buildPublishUploadFields(action, theme, opts, imageOpts) {
+  const fields = { action, theme };
+  if (opts.rewrite) {
+    fields.rewrite = '1';
+    if (opts.style) fields.rewriteStyle = opts.style;
+    if (opts.prompt) fields.rewritePrompt = opts.prompt;
+    if (imageOpts) {
+      if (imageOpts.classify === false) fields.rewriteImageClassify = '0';
+      if (imageOpts.regenerate === true) fields.rewriteImageRegenerate = '1';
+      if (imageOpts.cover === true) fields.rewriteImageCover = '1';
+      if (typeof imageOpts.coverStyle === 'string') fields.rewriteCoverStyle = imageOpts.coverStyle;
+      if (imageOpts.enableOcr === true) fields.rewriteEnableOcr = '1';
+    }
+    if (opts.lockTitle === true) fields.rewriteLockTitle = '1';
+    if (opts.appendSourceFooter) fields.rewriteAppendSourceFooter = opts.appendSourceFooter;
+  }
+  return fields;
 }
 
 function parsePublishArgs(argList) {
@@ -316,31 +430,28 @@ async function runPublish(action, args) {
     const imageOpts = deriveImageOpts(opts);
 
     if (classified.kind === 'file') {
-      // Multipart upload: PDF/DOCX/PPTX go straight into pipeline (markitdown
-      // → optional rewrite → wrapper → wechat publish). No abuse risk:
-      // pipeline still requires wechat creds and a paid credit.
       label = `file:${classified.filename}`;
-      const fields = { action, theme };
-      if (opts.rewrite) {
-        fields.rewrite = '1';
-        if (opts.style) fields.rewriteStyle = opts.style;
-        if (opts.prompt) fields.rewritePrompt = opts.prompt;
-        if (imageOpts) {
-          // multipart 字段都是字符串 —— server 端有专用 parser 把这些
-          // boolean 字段转回来（parseImageOptionsFromFields）。
-          if (imageOpts.classify === false) fields.rewriteImageClassify = '0';
-          if (imageOpts.regenerate === true) fields.rewriteImageRegenerate = '1';
-          if (imageOpts.cover === true) fields.rewriteImageCover = '1';
-          if (typeof imageOpts.coverStyle === 'string') fields.rewriteCoverStyle = imageOpts.coverStyle;
-          if (imageOpts.enableOcr === true) fields.rewriteEnableOcr = '1';
-        }
-        if (opts.lockTitle === true) fields.rewriteLockTitle = '1';
-        if (opts.appendSourceFooter) fields.rewriteAppendSourceFooter = opts.appendSourceFooter;
-      }
-      process.stderr.write(`[server] 上传文件并提交发布任务: ${classified.filename} (${classified.sizeBytes} bytes)\n`);
+      const fields = buildPublishUploadFields(action, theme, opts, imageOpts);
       const buffer = readClassifiedFileBuffer(classified);
+      const usePptJobs = shouldRouteFileToPptJobs(classified, opts);
+      const endpoint = usePptJobs ? '/ppt/jobs' : '/pipeline';
+
+      if (usePptJobs) {
+        process.stderr.write(
+          `[server] PPT/PDF → Markdown → 公众号 (${endpoint}): ${classified.filename} (${classified.sizeBytes} bytes)\n`
+        );
+      } else if (isPptLikeFilename(classified.filename) && publishUsesAdvancedRewriteOpts(opts)) {
+        process.stderr.write(
+          '[server] 检测到高级改写选项，PDF/PPTX 改走 /pipeline 以支持 --style / --cover 等参数\n'
+        );
+      } else {
+        process.stderr.write(
+          `[server] 上传文件并提交发布任务: ${classified.filename} (${classified.sizeBytes} bytes)\n`
+        );
+      }
+
       const uploaded = await pipelineUpload(
-        '/pipeline',
+        endpoint,
         buffer,
         classified.filename,
         classified.mimeType,
@@ -348,6 +459,7 @@ async function runPublish(action, args) {
         creds
       );
       response = uploaded.data;
+      response._endpoint = endpoint;
     } else {
       label = classified.url;
       const body = { url: classified.url, action, theme };
@@ -364,74 +476,89 @@ async function runPublish(action, args) {
       }
       process.stderr.write(`[server] 提交抓取任务: ${classified.url}\n`);
       response = await pipelineRequest('POST', '/pipeline', body, creds);
+      response._endpoint = '/pipeline';
     }
 
-    if (!response || !response.jobId) {
-      throw new Error((response && response.error) || '服务端未返回 jobId');
-    }
-    process.stderr.write(`任务已创建: ${response.jobId}\n`);
-
-    // Phase 4.3：--detach 立刻退出，不阻塞 poll
-    if (opts.detach) {
-      console.log(JSON.stringify({
-        success: true,
-        detached: true,
-        jobId: response.jobId,
-        action,
-        theme,
-        input: label,
-        // 提示 agent 后续怎么跟进（不强制依赖，纯文档作用）
-        nextSteps: {
-          wait: `web-publisher wait ${response.jobId}`,
-          status: `web-publisher status ${response.jobId}`,
-          list: 'web-publisher jobs --status processing'
-        }
-      }, null, 2));
-      return;
-    }
-
-    const submittedAt = Date.now();
-    const result = await pollJob(response.jobId, creds);
+    await finalizePublishJob(response, opts, creds, action, theme, label);
+  } catch (err) {
     process.stderr.write('\n');
+    console.error(JSON.stringify({ success: false, error: err.message }));
+    process.exit(1);
+  }
+}
 
-    // Phase 4.5：完成时打一行 stderr 摘要，让人 / agent 一眼能看懂
-    // result 来自 /jobs/:id —— 已经带 title / theme / action 顶层字段
-    const elapsedStr = formatDuration(Date.now() - submittedAt);
-    const titleForSummary = result.title || result.result?.title || '(no title)';
-    const idPart = result.action === 'publish'
-      ? `publishId=${result.result?.publishId || '?'}`
-      : `mediaId=${result.result?.mediaId || '?'}`;
+/**
+ * `ppt draft|publish <file>` — always POST /ppt/jobs (PDF/PPTX → markdown → WeChat).
+ */
+async function runPpt(action, args) {
+  const creds = requireCredentials();
+  requirePipelineApi(creds);
+
+  const opts = parsePublishArgs(args);
+  if (!opts.input) {
+    console.error(JSON.stringify({
+      success: false,
+      error: 'Missing argument: provide a local PDF or PPTX file path'
+    }));
+    process.exit(1);
+  }
+
+  const classified = classifyInput(opts.input);
+  if (classified.kind === 'invalid') {
+    console.error(JSON.stringify({ success: false, error: classified.error }));
+    process.exit(1);
+  }
+  if (classified.kind === 'url') {
+    console.error(JSON.stringify({
+      success: false,
+      error: 'ppt 命令只接受本地 PDF/PPTX 文件，不支持 URL。网页请用 draft/publish <url>'
+    }));
+    process.exit(1);
+  }
+  if (!isPptLikeFilename(classified.filename)) {
+    console.error(JSON.stringify({
+      success: false,
+      error: `不支持的文件类型。ppt 命令仅支持: ${[...PPT_LIKE_EXT].join(', ')}`
+    }));
+    process.exit(1);
+  }
+  if (publishUsesAdvancedRewriteOpts(opts)) {
     process.stderr.write(
-      `[DONE] 《${titleForSummary}》 -> ${idPart} (theme=${result.theme || result.result?.theme || theme}, ${elapsedStr})\n`
+      '[warn] /ppt/jobs 当前仅支持 --rewrite；--style / --cover 等高级选项将被忽略。如需完整改写选项请用 draft/publish。\n'
     );
+  }
 
-    // v0.9.7+：把 server 写到 jobs.metadata.dispatch 里的 warnings + cost
-    // 也透出来。CLI 用户能直接看到"这次花了 0.04 元"和"图 X 转存失败"，
-    // 不用再翻服务器日志。result.metadata 是 server /jobs/:id 端点的字段。
-    const dispatchMeta =
-      result.metadata && typeof result.metadata === 'object'
-        ? result.metadata.dispatch
-        : undefined;
-    console.log(JSON.stringify({
-      success: true,
-      userId: result.result?.userId || creds.userId,
-      wechatAppId: result.result?.wechatAppId || undefined,
-      action: result.result?.action || action,
-      input: label,
-      title: result.result?.title || '',
-      mediaId: result.result?.mediaId || undefined,
-      publishId: result.result?.publishId || undefined,
-      theme: result.result?.theme || theme,
-      // 仅当 server 实际返回这些字段时才打印（保留 0.9.6 兼容）
-      ...(dispatchMeta?.warnings && Array.isArray(dispatchMeta.warnings) && dispatchMeta.warnings.length > 0
-        ? { warnings: dispatchMeta.warnings }
-        : {}),
-      ...(dispatchMeta?.cost ? { cost: dispatchMeta.cost } : {}),
-      ...(dispatchMeta?.imageStabilize ? { imageStabilize: dispatchMeta.imageStabilize } : {}),
-      ...(dispatchMeta?.imageClassifySummary
-        ? { imageClassify: dispatchMeta.imageClassifySummary }
-        : {}),
-    }, null, 2));
+  const theme = opts.theme || 'blackink';
+  const label = `file:${classified.filename}`;
+
+  try {
+    const fields = buildPublishUploadFields(action, theme, opts, null);
+    // /ppt/jobs 只读 rewrite 布尔；去掉 pipeline 专用字段
+    if (fields.rewriteStyle) delete fields.rewriteStyle;
+    if (fields.rewritePrompt) delete fields.rewritePrompt;
+    if (fields.rewriteImageClassify) delete fields.rewriteImageClassify;
+    if (fields.rewriteImageRegenerate) delete fields.rewriteImageRegenerate;
+    if (fields.rewriteImageCover) delete fields.rewriteImageCover;
+    if (fields.rewriteCoverStyle) delete fields.rewriteCoverStyle;
+    if (fields.rewriteEnableOcr) delete fields.rewriteEnableOcr;
+    if (fields.rewriteLockTitle) delete fields.rewriteLockTitle;
+    if (fields.rewriteAppendSourceFooter) delete fields.rewriteAppendSourceFooter;
+
+    process.stderr.write(
+      `[server] PPT/PDF → Markdown → 公众号 (/ppt/jobs): ${classified.filename} (${classified.sizeBytes} bytes)\n`
+    );
+    const buffer = readClassifiedFileBuffer(classified);
+    const uploaded = await pipelineUpload(
+      '/ppt/jobs',
+      buffer,
+      classified.filename,
+      classified.mimeType,
+      fields,
+      creds
+    );
+    const response = uploaded.data;
+    response._endpoint = '/ppt/jobs';
+    await finalizePublishJob(response, opts, creds, action, theme, label);
   } catch (err) {
     process.stderr.write('\n');
     console.error(JSON.stringify({ success: false, error: err.message }));
@@ -1450,10 +1577,14 @@ web-publisher v${PKG_VERSION} — 将网页文章 / 本地文档发布到微信�
 发布（<input> 可以是 URL 或本地文件路径，本地文件支持 PDF/DOCX/PPTX/XLSX/EPUB/...）:
   draft   <input>    保存为草稿
   publish <input>    直接发布
+  ppt draft <file>   PDF/PPTX → Markdown → 公众号草稿（POST /ppt/jobs）
+  ppt publish <file> PDF/PPTX → Markdown → 直接发布公众号
+                     PDF/PPTX 走 draft/publish 时也会自动路由到 /ppt/jobs；
+                     带 --style / --cover 等高级改写选项时改走 /pipeline。
   status  <jobId>    查询任务状态（默认紧凑摘要；--json 输出原始 JSON）
   jobs               列出最近任务（紧凑摘要）
                      选项: --status pending|processing|completed|failed
-                          --type pipeline|convert  --limit <n>  --json
+                          --type pipeline|ppt|convert  --limit <n>  --json
   wait <id> [id...]  阻塞等待一个或多个任务完成（消费 SSE 流）
                      全部 completed 退出码 0；任一 failed 退出码 1。
 
@@ -1567,6 +1698,19 @@ const args = process.argv.slice(3);
         break;
       case 'draft':
         await runPublish('draft', args);
+        break;
+      case 'ppt':
+        if (subcommand === 'draft') {
+          await runPpt('draft', args.slice(1));
+        } else if (subcommand === 'publish') {
+          await runPpt('publish', args.slice(1));
+        } else {
+          console.error(JSON.stringify({
+            success: false,
+            error: `Unknown ppt subcommand: ${subcommand || '(none)'}\n用法：web-publisher ppt draft|publish <PDF|PPTX>`
+          }));
+          process.exit(1);
+        }
         break;
       case 'convert':
         await runConvert(args);

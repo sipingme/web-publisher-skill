@@ -1,6 +1,6 @@
 {
   "name": "web-publisher",
-  "version": "0.9.8",
+  "version": "0.9.9",
   "requiredEnvVars": [],
   "requires": {
     "runtime": {
@@ -11,7 +11,7 @@
   },
   "skill": {
     "name": "web-publisher",
-    "version": "0.9.8",
+    "version": "0.9.9",
     "enabled": true,
     "autoInvoke": false
   },
@@ -69,12 +69,22 @@
     "publish": {
       "script": "./scripts/run.js",
       "args": ["publish"],
-      "description": "将网页文章 / 本地文档（PDF/DOCX/PPTX/...）发布到平台。<input> 是 URL 或本地文件路径。可选：--rewrite + --style/--prompt 走 AI 改写；creator 引擎 (pro+) 还支持 --cover / --cover-style / --regenerate-images / --no-image-classify / --enable-ocr，以及 0.9.7+ 新增的 --lock-title (锁死标题) 和 --append-source-footer auto|always|never (文末原文链接策略)。返回里 0.9.7+ 自动透出 cost / warnings / imageStabilize / imageClassify。0.9.8+：加 --detach 立刻返回 jobId 不阻塞 poll，配合 `wait` 命令做并发发布。完成时 stderr 会先打一行 [DONE] 摘要再输出 stdout JSON。"
+      "description": "将网页文章 / 本地文档发布到公众号。PDF/PPTX 本地文件默认 POST /ppt/jobs（Markdown→公众号）；带 --style / --cover 等高级改写时改走 /pipeline。完成返回 publishId，不返回 PPT 下载链接。"
     },
     "draft": {
       "script": "./scripts/run.js",
       "args": ["draft"],
-      "description": "将网页文章 / 本地文档（PDF/DOCX/PPTX/...）保存为草稿。<input> 是 URL 或本地文件路径。可选：--rewrite + --style/--prompt 走 AI 改写；creator 引擎 (pro+) 还支持 --cover / --cover-style / --regenerate-images / --no-image-classify / --enable-ocr，以及 0.9.7+ 新增的 --lock-title 和 --append-source-footer auto|always|never。返回里 0.9.7+ 自动透出 cost / warnings / imageStabilize / imageClassify。0.9.8+：加 --detach 立刻返回 jobId 不阻塞 poll，配合 `wait` 命令做并发发布。完成时 stderr 会先打一行 [DONE] 摘要再输出 stdout JSON。"
+      "description": "保存为公众号草稿。PDF/PPTX 本地文件默认 POST /ppt/jobs；高级改写选项时改走 /pipeline。完成返回 mediaId。"
+    },
+    "ppt-draft": {
+      "script": "./scripts/run.js",
+      "args": ["ppt", "draft"],
+      "description": "PDF/PPTX → Markdown → 公众号草稿（POST /ppt/jobs）。只接受本地幻灯片/PDF 文件。可选 --rewrite / --theme / --detach。"
+    },
+    "ppt-publish": {
+      "script": "./scripts/run.js",
+      "args": ["ppt", "publish"],
+      "description": "PDF/PPTX → Markdown → 直接发布公众号（POST /ppt/jobs）。仅当用户明确说发布时使用。"
     },
     "convert": {
       "script": "./scripts/run.js",
@@ -89,7 +99,7 @@
     "jobs": {
       "script": "./scripts/run.js",
       "args": ["jobs"],
-      "description": "(0.9.8+) 列出最近 jobs，每行紧凑摘要。可选: --status pending|processing|completed|failed --type pipeline|convert --limit <n> --json。短时间发多篇时一眼能区分谁是谁。"
+      "description": "(0.9.8+) 列出最近 jobs，每行紧凑摘要。可选: --status pending|processing|completed|failed --type pipeline|ppt|convert --limit <n> --json。"
     },
     "wait": {
       "script": "./scripts/run.js",
