@@ -159,7 +159,7 @@ const EXT_MIME = {
   m4a: 'audio/mp4'
 };
 
-/** Extensions routed to POST /ppt/jobs (PPT/PDF → markdown → WeChat). */
+/** Extensions routed to POST /ppt/jobs (PDF/PPTX → WeChat). */
 const PPT_LIKE_EXT = new Set([
   'pdf', 'pptx', 'pptm', 'ppsx', 'ppsm', 'potx', 'potm', 'ppt'
 ]);
@@ -167,6 +167,37 @@ const PPT_LIKE_EXT = new Set([
 function isPptLikeFilename(filename) {
   const ext = (filename.split('.').pop() || '').toLowerCase();
   return PPT_LIKE_EXT.has(ext);
+}
+
+function isPdfFilename(filename) {
+  return (filename.split('.').pop() || '').toLowerCase() === 'pdf';
+}
+
+/** PDF on /ppt/jobs: convert_only (layout) unless user asks for markdown / rewrite. */
+function resolvePptJobsMode(classified, opts) {
+  if (!classified || classified.kind !== 'file' || !isPdfFilename(classified.filename)) {
+    return 'markdown';
+  }
+  if (opts.asMarkdown || opts.rewrite) return 'markdown';
+  return 'convert_only';
+}
+
+function pptWechatFlowLabel(endpoint, mode) {
+  if (endpoint !== '/ppt/jobs') return undefined;
+  if (mode === 'convert_only') return 'pdf-layout-wechat';
+  return 'ppt-markdown-wechat';
+}
+
+function pptUploadStderrLine(classified, mode) {
+  const name = classified.filename;
+  const size = classified.sizeBytes;
+  if (isPdfFilename(name) && mode === 'convert_only') {
+    return `[server] PDF → 仅转换 (版式保留) → 公众号 (/ppt/jobs): ${name} (${size} bytes)\n`;
+  }
+  if (isPdfFilename(name)) {
+    return `[server] PDF → Markdown → 公众号 (/ppt/jobs): ${name} (${size} bytes)\n`;
+  }
+  return `[server] PPT/PDF → Markdown → 公众号 (/ppt/jobs): ${name} (${size} bytes)\n`;
 }
 
 /** /ppt/jobs only accepts rewrite boolean today; full pipeline opts need /pipeline. */
@@ -258,6 +289,8 @@ async function finalizePublishJob(response, opts, creds, action, theme, label) {
       theme,
       input: label,
       endpoint: response._endpoint || undefined,
+      mode: response._mode || undefined,
+      flow: pptWechatFlowLabel(response._endpoint, response._mode),
       nextSteps: {
         wait: `web-publisher wait ${response.jobId}`,
         status: `web-publisher status ${response.jobId}`,
@@ -295,6 +328,12 @@ async function finalizePublishJob(response, opts, creds, action, theme, label) {
     publishId: result.result?.publishId || undefined,
     theme: result.result?.theme || theme,
     jobType: result.type || undefined,
+    endpoint: response._endpoint || undefined,
+    mode: response._mode || result.result?.mode || undefined,
+    flow: pptWechatFlowLabel(
+      response._endpoint,
+      response._mode || result.result?.mode
+    ),
     ...(dispatchMeta?.warnings && Array.isArray(dispatchMeta.warnings) && dispatchMeta.warnings.length > 0
       ? { warnings: dispatchMeta.warnings }
       : {}),
@@ -306,8 +345,11 @@ async function finalizePublishJob(response, opts, creds, action, theme, label) {
   }, null, 2));
 }
 
-function buildPublishUploadFields(action, theme, opts, imageOpts) {
+function buildPublishUploadFields(action, theme, opts, imageOpts, classified) {
   const fields = { action, theme };
+  if (classified && classified.kind === 'file' && isPptLikeFilename(classified.filename)) {
+    fields.mode = resolvePptJobsMode(classified, opts);
+  }
   if (opts.rewrite) {
     fields.rewrite = '1';
     if (opts.style) fields.rewriteStyle = opts.style;
@@ -332,6 +374,9 @@ function parsePublishArgs(argList) {
       opts.theme = argList[++i];
     } else if (argList[i] === '--rewrite') {
       opts.rewrite = true;
+    } else if (argList[i] === '--as-markdown') {
+      // PDF 发公众号时强制 markitdown 文字提取，不走默认 convert_only 版式保留。
+      opts.asMarkdown = true;
     } else if (argList[i] === '--style' && argList[i + 1]) {
       opts.style = argList[++i];
     } else if (argList[i] === '--prompt' && argList[i + 1]) {
@@ -427,15 +472,14 @@ async function runPublish(action, args) {
 
     if (classified.kind === 'file') {
       label = `file:${classified.filename}`;
-      const fields = buildPublishUploadFields(action, theme, opts, imageOpts);
+      const fields = buildPublishUploadFields(action, theme, opts, imageOpts, classified);
       const buffer = readClassifiedFileBuffer(classified);
       const usePptJobs = shouldRouteFileToPptJobs(classified, opts);
       const endpoint = usePptJobs ? '/ppt/jobs' : '/pipeline';
+      const pptMode = usePptJobs ? resolvePptJobsMode(classified, opts) : undefined;
 
       if (usePptJobs) {
-        process.stderr.write(
-          `[server] PPT/PDF → Markdown → 公众号 (${endpoint}): ${classified.filename} (${classified.sizeBytes} bytes)\n`
-        );
+        process.stderr.write(pptUploadStderrLine(classified, pptMode));
       } else if (isPptLikeFilename(classified.filename) && publishUsesAdvancedRewriteOpts(opts)) {
         process.stderr.write(
           '[server] 检测到高级改写选项，PDF/PPTX 改走 /pipeline 以支持 --style / --cover 等参数\n'
@@ -456,6 +500,7 @@ async function runPublish(action, args) {
       );
       response = uploaded.data;
       response._endpoint = endpoint;
+      response._mode = pptMode;
     } else {
       label = classified.url;
       const body = { url: classified.url, action, theme };
@@ -528,7 +573,8 @@ async function runPpt(action, args) {
   const label = `file:${classified.filename}`;
 
   try {
-    const fields = buildPublishUploadFields(action, theme, opts, null);
+    const fields = buildPublishUploadFields(action, theme, opts, null, classified);
+    const pptMode = resolvePptJobsMode(classified, opts);
     // /ppt/jobs 只读 rewrite 布尔；去掉 pipeline 专用字段
     if (fields.rewriteStyle) delete fields.rewriteStyle;
     if (fields.rewritePrompt) delete fields.rewritePrompt;
@@ -540,9 +586,7 @@ async function runPpt(action, args) {
     if (fields.rewriteLockTitle) delete fields.rewriteLockTitle;
     if (fields.rewriteAppendSourceFooter) delete fields.rewriteAppendSourceFooter;
 
-    process.stderr.write(
-      `[server] PPT/PDF → Markdown → 公众号 (/ppt/jobs): ${classified.filename} (${classified.sizeBytes} bytes)\n`
-    );
+    process.stderr.write(pptUploadStderrLine(classified, pptMode));
     const buffer = readClassifiedFileBuffer(classified);
     const uploaded = await pipelineUpload(
       '/ppt/jobs',
@@ -554,6 +598,7 @@ async function runPpt(action, args) {
     );
     const response = uploaded.data;
     response._endpoint = '/ppt/jobs';
+    response._mode = pptMode;
     await finalizePublishJob(response, opts, creds, action, theme, label);
   } catch (err) {
     process.stderr.write('\n');
@@ -1570,10 +1615,10 @@ web-publisher v${PKG_VERSION} — 将网页文章 / 本地文档发布到微信�
 发布（<input> 可以是 URL 或本地文件路径，本地文件支持 PDF/DOCX/PPTX/XLSX/EPUB/...）:
   draft   <input>    保存为草稿
   publish <input>    直接发布
-  ppt draft <file>   PDF/PPTX → Markdown → 公众号草稿（POST /ppt/jobs）
-  ppt publish <file> PDF/PPTX → Markdown → 直接发布公众号
-                     PDF/PPTX 走 draft/publish 时也会自动路由到 /ppt/jobs；
-                     带 --style / --cover 等高级改写选项时改走 /pipeline。
+  ppt draft <file>   PDF/PPTX → 公众号草稿（POST /ppt/jobs）
+  ppt publish <file> PDF/PPTX → 直接发布公众号
+                     PDF 默认 convert_only（版式保留）；--as-markdown 或 --rewrite 走 markitdown。
+                     PPTX 走 markitdown。带 --style / --cover 等高级改写时改走 /pipeline。
   status  <jobId>    查询任务状态（默认紧凑摘要；--json 输出原始 JSON）
   jobs               列出最近任务（紧凑摘要）
                      选项: --status pending|processing|completed|failed
@@ -1598,7 +1643,8 @@ web-publisher v${PKG_VERSION} — 将网页文章 / 本地文档发布到微信�
   --theme <id>       主题（默认: blackink）
                      可选: blackink(墨黑) / default(默认) / orangesun(橙日)
                            redruby(红宝石) / greenmint(薄荷绿) / purplerain(紫雨)
-  --rewrite          启用 AI 改写
+  --rewrite          启用 AI 改写（PDF 会自动切到 markdown 模式）
+  --as-markdown      PDF 发公众号时强制 markitdown 文字提取（默认是 convert_only 版式保留）
   --style <style>    改写风格: casual / formal / technical / creative
   --prompt <text>    自定义改写提示
 

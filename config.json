@@ -1,6 +1,6 @@
 {
   "name": "web-publisher",
-  "version": "0.9.10",
+  "version": "0.9.12",
   "requiredEnvVars": [],
   "requires": {
     "runtime": {
@@ -11,7 +11,7 @@
   },
   "skill": {
     "name": "web-publisher",
-    "version": "0.9.10",
+    "version": "0.9.12",
     "enabled": true,
     "autoInvoke": false
   },
@@ -69,17 +69,17 @@
     "publish": {
       "script": "./scripts/run.js",
       "args": ["publish"],
-      "description": "将网页文章 / 本地文档发布到公众号。PDF/PPTX 本地文件默认 POST /ppt/jobs（Markdown→公众号）；带 --style / --cover 等高级改写时改走 /pipeline。完成返回 publishId，不返回 PPT 下载链接。"
+      "description": "将网页文章 / 本地文档发布到公众号。PDF 默认 POST /ppt/jobs convert_only（版式保留）；--as-markdown / --rewrite 走 markitdown。PPTX 走 markdown。高级改写改走 /pipeline。"
     },
     "draft": {
       "script": "./scripts/run.js",
       "args": ["draft"],
-      "description": "保存为公众号草稿。PDF/PPTX 本地文件默认 POST /ppt/jobs；高级改写选项时改走 /pipeline。完成返回 mediaId。"
+      "description": "保存为公众号草稿。PDF 默认 convert_only 版式保留；--as-markdown / --rewrite 走 markitdown。完成返回 mediaId。"
     },
     "ppt-draft": {
       "script": "./scripts/run.js",
       "args": ["ppt", "draft"],
-      "description": "PDF/PPTX → Markdown → 公众号草稿（POST /ppt/jobs）。只接受本地幻灯片/PDF 文件。可选 --rewrite / --theme / --detach。"
+      "description": "PDF/PPTX → 公众号草稿（POST /ppt/jobs）。PDF 默认 convert_only；--as-markdown 强制 markitdown。"
     },
     "ppt-publish": {
       "script": "./scripts/run.js",
