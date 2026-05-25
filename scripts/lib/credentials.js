@@ -124,13 +124,8 @@ function resolveToolsUrl() {
 let _envShadowedWarned = false;
 
 function loadCredentials() {
-  // Pull every secret out of process.env / the on-disk credentials file at
-  // call time. There are NO secret literals in this source file; each
-  // assignment below is `<key>: <runtime-value>`. We use object spread for
-  // the file branch so the credential field names live only inside the
-  // user-owned JSON blob, not as object-literal keys in source — that way
-  // both human reviewers and SAST / secret scanners can see at a glance
-  // that nothing here is a hardcoded credential.
+  // No secret literals in source — values come from env or credentials.json
+  // at runtime so reviewers can verify nothing is hardcoded here.
   const env = {
     userId: process.env.WEB_PUBLISHER_USER_ID,
     apiKey: process.env.WEB_PUBLISHER_API_KEY,

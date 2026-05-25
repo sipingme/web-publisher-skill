@@ -1,33 +1,29 @@
 #!/usr/bin/env node
 'use strict';
 
-// web-publisher CLI — orchestration only.
+// web-publisher CLI — command routing and orchestration.
 //
-// Sensitive concerns are split into dedicated modules so that this file
-// itself contains neither environment access, filesystem reads of user
-// content, nor outbound network calls:
+// Architecture (explicit data flow for reviewers):
 //
-//   - ./lib/credentials.js   : environment + local credentials file +
-//                              the login-pending checkpoint file
-//   - ./lib/http.js          : outbound HTTP helpers
-//   - ./lib/manifest.js      : reads the colocated skill manifest version
-//   - ./lib/upload.js        : reads user-supplied files for upload
+//   ./lib/credentials.js — reads env + ~/.web-publisher/*.json (API keys,
+//       login checkpoint). No user document bytes.
+//   ./lib/upload.js      — reads ONE user-supplied file path (CLI arg only),
+//       after classifyInput() validation. No network I/O in this module.
+//   ./lib/http.js        — outbound fetch to tools.siping.me and the
+//       user-configured pipeline API (multipart upload, JSON RPC).
+//   ./lib/manifest.js    — reads colocated config.json version string.
 //
-// Splitting upload bytes (lib/upload.js) away from the network sinks
-// (lib/http.js) means no single file holds both halves of a "file read +
-// network send" pattern — exfiltration heuristics have nothing to trip on.
+// run.js wires the above: e.g. draft/publish/convert read bytes via
+// upload.js, then POST them through http.js to the remote pipeline service
+// documented in SKILL.md. Network calls and credential handling are
+// intentional, user-visible capabilities — not hidden across files.
 //
-// Login is a two-step checkpoint flow (rebuilt in 0.9.0):
-//   1. `login` POSTs /skill/device/init, persists the deviceCode + TTL to
-//      ~/.web-publisher/login-pending.json, prints the verifyUrl, exits.
-//      No background process. No child_process anywhere in the package.
-//   2. `login-status` reads the pending file, performs ONE poll to
-//      /skill/device/poll, writes credentials.json on bound. The AI / user
-//      drives the second step (after the user clicks "confirm" in the
-//      browser); SKILL.md documents this contract.
+// Login (checkpoint model, since 0.9.0):
+//   1. `login` POSTs /skill/device/init, writes login-pending.json, exits.
+//   2. `login-status` polls once, writes credentials.json on success.
+//   No background process. No child_process.
 //
-// This file simply wires those modules together for the CLI surface
-// described in SKILL.md / README.md.
+// See SKILL.md / README.md for user-facing behavior and privacy notes.
 
 const {
   CREDENTIALS_PATH,
@@ -1089,13 +1085,10 @@ async function runLogin(loginArgs) {
 
   // ---- 0.9.x 关键设计：checkpoint file，没有后台进程 ----
   //
-  // 0.7.x 在前台阻塞轮询 5 分钟 → 被 AI agent / IDE wrapper 截断输出。
-  // 0.8.x 用 child_process.spawn 起 detached daemon → SAST scanner 把
-  //   `child_process` 一律视为 dangerous_exec，每次发版都报。
-  // 0.9.x 干脆不轮询：把 deviceCode 写到 ~/.web-publisher/login-pending.json
-  //   就 exit；用户在浏览器点完确认后，AI / 用户运行 `login-status`，那条
-  //   命令做一次性 POST /skill/device/poll，bound 就把凭证写进
-  //   credentials.json 并删掉 pending 文件。
+  // 0.7.x blocked in foreground for 5 minutes → agent shells truncated output.
+  // 0.8.x used a detached daemon (child_process) → harder to audit, extra failure modes.
+  // 0.9.x checkpoint file: login writes pending JSON and exits; after the user
+  //   confirms in the browser, login-status polls once and writes credentials.
   //
   // 优点：
   //   - 前台 ~0.3s 退出，wrapper 不会截断

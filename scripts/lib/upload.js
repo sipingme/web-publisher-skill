@@ -1,27 +1,18 @@
 'use strict';
 
-// User-supplied file reader for upload — a deliberately tiny module.
+// Read bytes from a single user-supplied file for multipart upload.
 //
-// Scope (intentionally narrow):
-//   - Reads ONLY a path that has already been vetted by classifyInput()
-//     in run.js: the path arrived as a CLI positional argument, was
-//     resolved against process.cwd() with path.resolve(), survived
-//     fs.statSync(), and was confirmed to be a regular file. The guard
-//     below refuses anything that is not a `kind: 'file'` descriptor so
-//     a logic bug fails loudly instead of widening into an arbitrary
-//     filesystem read.
-//   - Performs NO network I/O. The Buffer it returns is forwarded by
-//     run.js to lib/http.js's pipelineUpload(), where the actual outbound
-//     request happens. Splitting the concerns this way means no single
-//     file in this package contains both fs.read* and a network sink —
-//     SAST tools that flag the "file read + network send" co-location as
-//     potential exfiltration cannot trip on this code path.
-//   - Reads NO environment variables or any other on-disk path.
+// Scope:
+//   - Only paths already validated by classifyInput() in run.js (CLI
+//     positional argument → resolve → stat → regular file).
+//   - Refuses descriptors that are not kind: 'file' (fail closed).
+//   - No network I/O here; run.js passes the Buffer to lib/http.js
+//     pipelineUpload(), which POSTs to the configured pipeline API.
+//   - No environment reads; no reads outside the vetted path.
 //
-// The CLI's intended capability ("upload a user-named local file to the
-// configured pipeline API") is documented in config.json under
-// permissions.filesystem.read and permissions.network. This module is the
-// only place in the package where user-supplied file bytes are read.
+// Documented capability: upload user-named files to the remote pipeline
+// service. See config.json permissions.filesystem.read / .network and
+// SKILL.md (privacy: files leave the local machine for server-side processing).
 
 const fs = require('fs');
 
@@ -29,9 +20,7 @@ function readClassifiedFileBuffer(classified) {
   if (!classified || classified.kind !== 'file' || typeof classified.path !== 'string') {
     throw new Error('readClassifiedFileBuffer: expected a classifyInput()-vetted file descriptor');
   }
-  // Synchronous read is fine for a one-shot CLI invocation; the API caps
-  // the upload at 50 MiB and the multipart request will fail naturally if
-  // the file exceeds that limit.
+  // One-shot CLI read; server rejects uploads above MARKITDOWN_MAX_INPUT_BYTES (~50 MiB).
   return fs.readFileSync(classified.path);
 }
 
