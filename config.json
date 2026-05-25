@@ -1,6 +1,6 @@
 {
   "name": "web-publisher",
-  "version": "0.9.14",
+  "version": "0.9.15",
   "requiredEnvVars": [],
   "requires": {
     "runtime": {
@@ -11,7 +11,7 @@
   },
   "skill": {
     "name": "web-publisher",
-    "version": "0.9.14",
+    "version": "0.9.15",
     "enabled": true,
     "autoInvoke": false
   },
@@ -69,17 +69,17 @@
     "publish": {
       "script": "./scripts/run.js",
       "args": ["publish"],
-      "description": "将网页文章 / 本地文档发布到公众号。PDF 默认 POST /ppt/jobs convert_only（版式保留）；--as-markdown / --rewrite 走 markitdown。PPTX 走 markdown。高级改写改走 /pipeline。"
+      "description": "将网页文章 / 本地文档发布到公众号。PDF 默认 convert_only（PPTX 抽文字）；--page-images 每页成图；--as-markdown / --rewrite 走 markitdown。PPTX 走 markdown。高级改写改走 /pipeline。"
     },
     "draft": {
       "script": "./scripts/run.js",
       "args": ["draft"],
-      "description": "保存为公众号草稿。PDF 默认 convert_only 版式保留；--as-markdown / --rewrite 走 markitdown。完成返回 mediaId。"
+      "description": "保存为公众号草稿。PDF 默认 convert_only（PPTX 抽文字）；--page-images 每页成图；--as-markdown / --rewrite 走 markitdown。完成返回 mediaId。"
     },
     "ppt-draft": {
       "script": "./scripts/run.js",
       "args": ["ppt", "draft"],
-      "description": "PDF/PPTX → 公众号草稿（POST /ppt/jobs）。PDF 默认 convert_only；--as-markdown 强制 markitdown。"
+      "description": "PDF/PPTX → 公众号草稿（POST /ppt/jobs）。PDF 默认 convert_only；--page-images 每页成图；--as-markdown 强制 markitdown。"
     },
     "ppt-publish": {
       "script": "./scripts/run.js",

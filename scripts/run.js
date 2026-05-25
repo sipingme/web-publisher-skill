@@ -173,24 +173,29 @@ function isPdfFilename(filename) {
   return (filename.split('.').pop() || '').toLowerCase() === 'pdf';
 }
 
-/** PDF on /ppt/jobs: convert_only (layout) unless user asks for markdown / rewrite. */
+/** PDF on /ppt/jobs: convert_only (PPTX text) unless user asks for page images / markdown. */
 function resolvePptJobsMode(classified, opts) {
   if (!classified || classified.kind !== 'file' || !isPdfFilename(classified.filename)) {
     return 'markdown';
   }
+  if (opts.pageImages) return 'page_images';
   if (opts.asMarkdown || opts.rewrite) return 'markdown';
   return 'convert_only';
 }
 
 function pptWechatFlowLabel(endpoint, mode) {
   if (endpoint !== '/ppt/jobs') return undefined;
-  if (mode === 'convert_only') return 'pdf-layout-wechat';
+  if (mode === 'page_images') return 'pdf-page-images-wechat';
+  if (mode === 'convert_only') return 'pdf-pptx-text-wechat';
   return 'ppt-markdown-wechat';
 }
 
 function pptUploadStderrLine(classified, mode) {
   const name = classified.filename;
   const size = classified.sizeBytes;
+  if (isPdfFilename(name) && mode === 'page_images') {
+    return `[server] PDF → 每页成图 → 公众号 (/ppt/jobs): ${name} (${size} bytes)\n`;
+  }
   if (isPdfFilename(name) && mode === 'convert_only') {
     return `[server] PDF → 仅转换 (PPTX 提取文字) → 公众号 (/ppt/jobs): ${name} (${size} bytes)\n`;
   }
@@ -375,8 +380,11 @@ function parsePublishArgs(argList) {
     } else if (argList[i] === '--rewrite') {
       opts.rewrite = true;
     } else if (argList[i] === '--as-markdown') {
-      // PDF 发公众号时强制 markitdown 文字提取，不走默认 convert_only 版式保留。
+      // PDF 发公众号时强制原 PDF markitdown，不走 convert_only / page_images。
       opts.asMarkdown = true;
+    } else if (argList[i] === '--page-images') {
+      // PDF 发公众号时每页渲染 PNG（mode=page_images），保留视觉版式、不经 pingPPT。
+      opts.pageImages = true;
     } else if (argList[i] === '--style' && argList[i + 1]) {
       opts.style = argList[++i];
     } else if (argList[i] === '--prompt' && argList[i + 1]) {
@@ -1617,7 +1625,7 @@ web-publisher v${PKG_VERSION} — 将网页文章 / 本地文档发布到微信�
   publish <input>    直接发布
   ppt draft <file>   PDF/PPTX → 公众号草稿（POST /ppt/jobs）
   ppt publish <file> PDF/PPTX → 直接发布公众号
-                     PDF 默认 convert_only（版式保留）；--as-markdown 或 --rewrite 走 markitdown。
+                     PDF 默认 convert_only（PPTX 抽文字）；--page-images 每页成图；--as-markdown 直接 markitdown。
                      PPTX 走 markitdown。带 --style / --cover 等高级改写时改走 /pipeline。
   status  <jobId>    查询任务状态（默认紧凑摘要；--json 输出原始 JSON）
   jobs               列出最近任务（紧凑摘要）
@@ -1644,7 +1652,8 @@ web-publisher v${PKG_VERSION} — 将网页文章 / 本地文档发布到微信�
                      可选: blackink(墨黑) / default(默认) / orangesun(橙日)
                            redruby(红宝石) / greenmint(薄荷绿) / purplerain(紫雨)
   --rewrite          启用 AI 改写（PDF 会自动切到 markdown 模式）
-  --as-markdown      PDF 发公众号时强制 markitdown 文字提取（默认是 convert_only 版式保留）
+  --as-markdown      PDF 发公众号时强制原 PDF markitdown（不经 pingPPT）
+  --page-images      PDF 发公众号时每页渲染 PNG（纯视觉版式，不经 pingPPT）
   --style <style>    改写风格: casual / formal / technical / creative
   --prompt <text>    自定义改写提示
 
