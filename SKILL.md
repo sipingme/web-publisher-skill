@@ -1,7 +1,7 @@
 ---
 name: web-publisher
 version: 0.9.18
-description: 输入文章 URL **或本地文档（PDF/DOCX/PPTX/XLSX/EPUB/图片/音频/...）**，自动提取正文、可选 AI 改写、并发布到微信公众号；也可只把任意文档转成 Markdown 文本（不发布）。抓取 / 转换 / 改写 / 发布都在服务端 (tools.siping.me) 完成，CLI 不装任何 npm 依赖；登录、公众号配置全部通过对话 + 一次性浏览器跳转完成。⚠️ 服务端走云端固定 IP，**对小红书、部分知乎专栏、登录墙文章、海外站点经常被反爬挡掉**——此时由 AI Agent（Hermes / Cursor / OpenClaw 等）改调用**用户本地安装的 `news-to-markdown-skill`** 把 URL 抓成 Markdown，然后人工复核 / 归档。也可配合 `browser-web-search` 先搜索拿到 URL 再批量发布。
+description: 用已配置的 api.siping.me 在线服务把头条文章链接（toutiao.com/article/…）、其他网页或文档转成完整 Markdown，只转换时用 convert。头条返回空正文时会自动用浏览器提取并重新上传临时 HTML。也可输入文章 URL **或本地文档（PDF/DOCX/PPTX/XLSX/EPUB/图片/音频/...）**，自动提取正文、可选 AI 改写、并发布到微信公众号；也可只把任意文档转成 Markdown 文本（不发布）。抓取 / 转换 / 改写 / 发布都在服务端 (tools.siping.me) 完成，CLI 不装任何 npm 依赖；登录、公众号配置全部通过对话 + 一次性浏览器跳转完成。⚠️ 服务端走云端固定 IP，**对小红书、部分知乎专栏、登录墙文章、海外站点经常被反爬挡掉**——此时由 AI Agent（Hermes / Cursor / OpenClaw 等）改调用**用户本地安装的 `news-to-markdown-skill`** 把 URL 抓成 Markdown，然后人工复核 / 归档。也可配合 `browser-web-search` 先搜索拿到 URL 再批量发布。
 author: Ping Si <sipingme@gmail.com>
 tags: [publish, wechat, article, content, onboarding, pdf, docx, markitdown]
 ---
@@ -103,6 +103,8 @@ Agent 应加 **`--extract-text`**（`mode=convert_only`）。
 ```
 
 ### 只转 Markdown，不发布
+
+对头条文章直接执行 `scripts/run.js convert <URL>`。如果 API 返回空 Markdown，命令会自动尝试用 Playwright 渲染原网页、提取标题和正文段落，将临时 HTML 上传到转换接口，并清理临时文件。优先使用技能目录里的 Playwright Chromium，macOS 也支持已安装的 Microsoft Edge。Playwright 可以由同级 `news-to-markdown-skill` 提供。浏览器未取得正文时，报告失败。
 
 ```text
 把这个 PDF 转成 markdown，保存到 report.md

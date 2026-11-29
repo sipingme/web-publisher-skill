@@ -53,6 +53,8 @@ const { readClassifiedFileBuffer } = require('./lib/upload');
 
 const fs = require('fs');
 const path = require('path');
+const os = require('node:os');
+const { captureToutiaoHtml, toutiaoArticleId } = require('./lib/toutiao-browser');
 
 const POLL_INTERVAL_MS = 5000;
 const MAX_POLL_ATTEMPTS = 120; // 最长等待 10 分钟，避免假超时导致 AI 重试产生重复草稿
@@ -968,6 +970,27 @@ function emitConvertResult(payload, outPath, sourceLabel) {
   }, null, 2));
 }
 
+async function convertToutiaoWithBrowser(sourceUrl, endpoint, timeoutMs, creds) {
+  process.stderr.write('[browser] 头条链接转换返回空正文，正在提取网页正文。\n');
+  const html = await captureToutiaoHtml(sourceUrl);
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'web-publisher-toutiao-'));
+  try {
+    const filename = 'toutiao-' + toutiaoArticleId(sourceUrl) + '.html';
+    const file = path.join(directory, filename);
+    fs.writeFileSync(file, html, { encoding: 'utf8', mode: 0o600 });
+    const fields = timeoutMs ? { timeoutMs: String(timeoutMs) } : {};
+    process.stderr.write('[server] 上传浏览器提取的 HTML → ' + endpoint + '\n');
+    const { data } = await pipelineUpload(endpoint, fs.readFileSync(file), filename, 'text/html', fields, creds);
+    if (endpoint === '/convert/async') {
+      if (!data?.jobId) throw new Error(data?.error || 'HTML 转换未返回任务 ID');
+      return (await pollJob(data.jobId, creds)).result;
+    }
+    return data;
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+}
+
 async function runConvert(args) {
   const creds = requireCredentials();
   requirePipelineApi(creds);
@@ -1019,27 +1042,26 @@ async function runConvert(args) {
       firstResponse = await pipelineRequest('POST', endpoint, body, creds);
     }
 
+    let result = firstResponse;
     if (wantAsync) {
-      if (!firstResponse || !firstResponse.jobId) {
-        throw new Error((firstResponse && firstResponse.error) || '服务端未返回 jobId');
+      if (!firstResponse?.jobId) {
+        throw new Error(firstResponse?.error || '服务端未返回 jobId');
       }
       process.stderr.write(`任务已创建: ${firstResponse.jobId}\n`);
-      const job = await pollJob(firstResponse.jobId, creds);
+      result = (await pollJob(firstResponse.jobId, creds)).result;
       process.stderr.write('\n');
-      const result = job.result || {};
-      emitConvertResult({
-        markdown: result.markdown,
-        byteLength: result.byteLength,
-        durationMs: result.durationMs
-      }, opts.out, sourceLabel);
-      return;
     }
 
-    // Sync path: API returns markdown directly.
-    if (!firstResponse || typeof firstResponse.markdown !== 'string') {
-      throw new Error((firstResponse && firstResponse.error) || '服务端未返回 markdown');
+    const isToutiao = classified.kind === 'url' && toutiaoArticleId(classified.url);
+    if (isToutiao && !result?.markdown?.trim()) {
+      result = await convertToutiaoWithBrowser(classified.url, endpoint, timeoutMs, creds);
+      if (!result?.markdown?.trim()) throw new Error('浏览器提取的 HTML 转换后仍没有正文。');
     }
-    emitConvertResult(firstResponse, opts.out, sourceLabel);
+    if (typeof result?.markdown !== 'string') {
+      if (!wantAsync) throw new Error(result?.error || '服务端未返回 markdown');
+      result = result || {};
+    }
+    emitConvertResult(result, opts.out, sourceLabel);
   } catch (err) {
     process.stderr.write('\n');
     console.error(JSON.stringify({ success: false, error: err.message }));
